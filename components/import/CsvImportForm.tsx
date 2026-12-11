@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
 import Link from "next/link";
 import { buildDuplicateIndex, getDuplicateLevel as lookupDuplicateLevel } from "@/lib/import-duplicates";
 import { importTransactions, fetchTransactionsForDuplicateCheck, fetchRecentTransactions, fetchCategoryByStores, type RecentTransaction } from "@/lib/actions";
 import type { Category } from "@/types/database";
+import CsvSource from "./CsvSource";
 import CsvRowCards, { type ParsedRow } from "./CsvRowCards";
 
 function detectColumn(headers: string[], candidates: string[]): string | null {
@@ -24,8 +25,7 @@ function parseAmount(raw: string): number {
   return isNaN(n) ? 0 : Math.abs(n);
 }
 
-export default function CsvImportForm({ categories, returnTo = "/transactions" }: { categories: Category[]; returnTo?: string }) {
-  const inputRef = useRef<HTMLInputElement>(null);
+export default function CsvImportForm({ categories, returnTo = "/transactions", sharedCsv }: { categories: Category[]; returnTo?: string; sharedCsv?: string }) {
   const [rows, setRows] = useState<ParsedRow[]>([]);
   const [filterStart, setFilterStart] = useState("");
   const [filterEnd, setFilterEnd] = useState("");
@@ -50,108 +50,106 @@ export default function CsvImportForm({ categories, returnTo = "/transactions" }
   }), [rows, filterStart, filterEnd]);
   const highDuplicateCount = useMemo(() => filteredIndexedRows.filter(({ row }) => getDuplicateLevel(row) === "high").length, [filteredIndexedRows, getDuplicateLevel]);
 
-  function handleFile(file: File) {
+  async function handleCsv(text: string) {
     setError(null);
     setResult(null);
+    setRows([]);
+    setFilterStart("");
+    setFilterEnd("");
 
-    const reader = new FileReader();
-    reader.onload = async (e) => {
-      const text = e.target?.result as string;
-      const parser = await import("papaparse").catch(() => null);
-      if (!parser) {
-        setError("CSV解析処理を読み込めませんでした。もう一度お試しください。");
-        return;
-      }
-      parser.default.parse<Record<string, string>>(text, {
-        header: true,
-        skipEmptyLines: true,
-        complete: async ({ data, meta }) => {
-          if (!meta.fields || meta.fields.length === 0) {
-            setError("CSVのヘッダーが読み取れませんでした。");
-            return;
-          }
+    const parser = await import("papaparse").catch(() => null);
+    if (!parser) {
+      setError("CSV解析処理を読み込めませんでした。もう一度お試しください。");
+      return;
+    }
+    const { data, meta } = parser.default.parse<Record<string, string>>(text, {
+      header: true,
+      skipEmptyLines: true,
+    });
 
-          const headers = meta.fields;
-          const dateCol = detectColumn(headers, ["取引日時", "取引日", "日付", "日時"]);
-          const expenseCol = detectColumn(headers, ["出金金額", "取引金額", "利用金額", "支払金額"]);
-          const incomeCol = detectColumn(headers, ["入金金額"]);
-          const typeCol = detectColumn(headers, ["取引内容"]);
-          const storeCol = detectColumn(headers, ["取引先名", "取引先", "取引相手", "店舗名"]);
-          const fallbackContentCol = !storeCol ? detectColumn(headers, ["内容"]) : null;
+    if (!meta.fields || meta.fields.length === 0) {
+      setError("CSVのヘッダーが読み取れませんでした。");
+      return;
+    }
 
-          if (!dateCol || (!expenseCol && !incomeCol)) {
-            setError(`日付・金額の列が見つかりませんでした。\n検出された列: ${headers.join(", ")}`);
-            return;
-          }
+    const headers = meta.fields;
+    const dateCol = detectColumn(headers, ["取引日時", "取引日", "日付", "日時"]);
+    const expenseCol = detectColumn(headers, ["出金金額", "取引金額", "利用金額", "支払金額"]);
+    const incomeCol = detectColumn(headers, ["入金金額"]);
+    const typeCol = detectColumn(headers, ["取引内容"]);
+    const storeCol = detectColumn(headers, ["取引先名", "取引先", "取引相手", "店舗名"]);
+    const fallbackContentCol = !storeCol ? detectColumn(headers, ["内容"]) : null;
 
-          const SKIP_TYPES = ["チャージ", "ポイント"];
-          const INCOME_TYPES = ["受け取った金額"];
+    if (!dateCol || (!expenseCol && !incomeCol)) {
+      setError(`日付・金額の列が見つかりませんでした。\n検出された列: ${headers.join(", ")}`);
+      return;
+    }
 
-          const parsed: ParsedRow[] = [];
-          for (const row of data) {
-            const dateRaw = row[dateCol]?.trim();
-            if (!dateRaw) continue;
+    const SKIP_TYPES = ["チャージ", "ポイント"];
+    const INCOME_TYPES = ["受け取った金額"];
 
-            const txType = typeCol ? row[typeCol]?.trim() : "";
-            if (txType && SKIP_TYPES.some((s) => txType.includes(s))) continue;
+    const parsed: ParsedRow[] = [];
+    for (const row of data) {
+      const dateRaw = row[dateCol]?.trim();
+      if (!dateRaw) continue;
 
-            const expenseRaw = expenseCol ? row[expenseCol]?.trim() : "";
-            const incomeRaw = incomeCol ? row[incomeCol]?.trim() : "";
-            const expenseAmount = expenseRaw && expenseRaw !== "-" ? parseAmount(expenseRaw) : 0;
-            const incomeAmount = incomeRaw && incomeRaw !== "-" ? parseAmount(incomeRaw) : 0;
+      const txType = typeCol ? row[typeCol]?.trim() : "";
+      if (txType && SKIP_TYPES.some((s) => txType.includes(s))) continue;
 
-            if (expenseAmount === 0 && incomeAmount === 0) continue;
+      const expenseRaw = expenseCol ? row[expenseCol]?.trim() : "";
+      const incomeRaw = incomeCol ? row[incomeCol]?.trim() : "";
+      const expenseAmount = expenseRaw && expenseRaw !== "-" ? parseAmount(expenseRaw) : 0;
+      const incomeAmount = incomeRaw && incomeRaw !== "-" ? parseAmount(incomeRaw) : 0;
 
-            const isIncome =
-              INCOME_TYPES.some((s) => txType.includes(s)) ||
-              (incomeAmount > 0 && expenseAmount === 0);
-            const type: "income" | "expense" = isIncome ? "income" : "expense";
-            const amount = isIncome ? incomeAmount : expenseAmount;
+      if (expenseAmount === 0 && incomeAmount === 0) continue;
 
-            const storeName =
-              (storeCol ? row[storeCol]?.trim() : null) ||
-              (fallbackContentCol ? row[fallbackContentCol]?.trim() : null) ||
-              null;
+      const isIncome =
+        INCOME_TYPES.some((s) => txType.includes(s)) ||
+        (incomeAmount > 0 && expenseAmount === 0);
+      const type: "income" | "expense" = isIncome ? "income" : "expense";
+      const amount = isIncome ? incomeAmount : expenseAmount;
 
-            parsed.push({
-              date: parseDate(dateRaw),
-              content: storeName || (type === "expense" ? "PayPay支払い" : "PayPay入金"),
-              amount,
-              type,
-              category_id: null,
-              pay_method: "Cash",
-              store: storeName,
-            });
-          }
+      const storeName =
+        (storeCol ? row[storeCol]?.trim() : null) ||
+        (fallbackContentCol ? row[fallbackContentCol]?.trim() : null) ||
+        null;
 
-          parsed.sort((a, b) => a.date.localeCompare(b.date));
-
-          if (parsed.length === 0) {
-            setError("インポートできる行がありませんでした。");
-            return;
-          }
-
-          const stores = [...new Set(parsed.map((r) => r.store).filter((s): s is string => s != null))];
-          const minDate = parsed[0].date;
-          const maxDate = parsed[parsed.length - 1].date;
-
-          const [categoryMap] = await Promise.all([
-            fetchCategoryByStores(stores),
-            fetchTransactionsForDuplicateCheck(minDate, maxDate).then(setExistingTx).catch(() => {}),
-          ]);
-
-          setRows(parsed.map((row) => {
-            const defaults = row.store != null ? (categoryMap[row.store] ?? null) : null;
-            return {
-              ...row,
-              category_id: defaults?.category_id ?? null,
-              content: defaults?.content ?? row.content,
-            };
-          }));
-        },
+      parsed.push({
+        date: parseDate(dateRaw),
+        content: storeName || (type === "expense" ? "PayPay支払い" : "PayPay入金"),
+        amount,
+        type,
+        category_id: null,
+        pay_method: "Cash",
+        store: storeName,
       });
-    };
-    reader.readAsText(file, "UTF-8");
+    }
+
+    parsed.sort((a, b) => a.date.localeCompare(b.date));
+
+    if (parsed.length === 0) {
+      setError("インポートできる行がありませんでした。");
+      return;
+    }
+
+    const stores = [...new Set(parsed.map((r) => r.store).filter((s): s is string => s != null))];
+    const minDate = parsed[0].date;
+    const maxDate = parsed[parsed.length - 1].date;
+
+    const [categoryMap, existingTransactions] = await Promise.all([
+      fetchCategoryByStores(stores),
+      fetchTransactionsForDuplicateCheck(minDate, maxDate).catch(() => []),
+    ]);
+
+    setExistingTx(existingTransactions);
+    setRows(parsed.map((row) => {
+      const defaults = row.store != null ? (categoryMap[row.store] ?? null) : null;
+      return {
+        ...row,
+        category_id: defaults?.category_id ?? null,
+        content: defaults?.content ?? row.content,
+      };
+    }));
   }
 
   function updateRow(index: number, field: keyof ParsedRow, value: string | number | null) {
@@ -179,9 +177,6 @@ export default function CsvImportForm({ categories, returnTo = "/transactions" }
         setResult(res);
         const importedIndices = new Set(importTargets.map(({ originalIndex }) => originalIndex));
         setRows((prev) => prev.filter((_, i) => !importedIndices.has(i)));
-        if (inputRef.current && rows.length === importTargets.length) {
-          inputRef.current.value = "";
-        }
         fetchRecentTransactions(5, "Cash").then(setRecentTx).catch(() => {});
       } catch (e) {
         setError(e instanceof Error ? e.message : "インポートに失敗しました");
@@ -191,25 +186,7 @@ export default function CsvImportForm({ categories, returnTo = "/transactions" }
 
   return (
     <div className="space-y-6">
-      <div className="border-2 border-dashed border-gray-300 rounded-lg p-8 text-center">
-        <input
-          ref={inputRef}
-          type="file"
-          accept=".csv"
-          className="hidden"
-          id="csv-upload"
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            if (file) handleFile(file);
-          }}
-        />
-        <label htmlFor="csv-upload" className="cursor-pointer">
-          <p className="text-sm text-gray-500 mb-2">PayPayの利用明細CSVをアップロード</p>
-          <span className="px-4 py-2 bg-indigo-600 text-white text-sm rounded hover:bg-indigo-700 transition-colors">
-            ファイルを選択
-          </span>
-        </label>
-      </div>
+      <CsvSource label="PayPay" sharedCsv={sharedCsv} onRead={handleCsv} disabled={isPending} />
 
       {error && (
         <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded p-3 whitespace-pre-wrap">

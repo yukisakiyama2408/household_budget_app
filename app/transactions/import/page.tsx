@@ -3,8 +3,10 @@ import { transactionEntryHref, transactionReturnTo } from "@/lib/transactions/na
 import ImportTabs from "@/components/import/ImportTabs";
 import Link from "next/link";
 
-export default async function ImportPage({ searchParams }: { searchParams: Promise<{ returnTo?: string }> }) {
-  const returnTo = transactionReturnTo((await searchParams).returnTo);
+export default async function ImportPage({ searchParams }: { searchParams: Promise<{ returnTo?: string; shared?: string }> }) {
+  const params = await searchParams;
+  const returnTo = transactionReturnTo(params.returnTo);
+  const shared = typeof params.shared === "string" ? params.shared : undefined;
   const categories = await getCategories();
 
   return (
@@ -26,7 +28,7 @@ export default async function ImportPage({ searchParams }: { searchParams: Promi
 
       <div className="mb-5 grid gap-2 sm:grid-cols-3">
         {[
-          ["1", "CSVを選択", "PayPay またはクレジットの明細を読み込みます。"],
+          ["1", "CSVを読み込む", "共有、貼り付け、ファイル選択から明細を読み込みます。"],
           ["2", "内容を確認", "カテゴリ補完、重複候補、店舗名を確認します。"],
           ["3", "取引に登録", "必要な行だけをまとめてインポートします。"],
         ].map(([step, title, text]) => (
@@ -42,7 +44,24 @@ export default async function ImportPage({ searchParams }: { searchParams: Promi
         ))}
       </div>
       <Link href={returnTo} className="mb-4 inline-flex min-h-11 items-center text-sm text-indigo-600 hover:underline">元の画面に戻る</Link>
-      <ImportTabs categories={categories} returnTo={returnTo} />
+      <details className="mb-4 rounded-lg border bg-white p-4 text-sm text-gray-700">
+        <summary className="cursor-pointer font-medium">スマホからCSVを取り込む</summary>
+        <div className="mt-3 space-y-2 leading-relaxed">
+          <p><strong>Android</strong>　Chromeの「アプリをインストール」でマネメモを追加します。PayPayの取引履歴でCSVを作成し、ダウンロード画面の「共有」から「マネメモ」を選びます。</p>
+          <p><strong>iPhone</strong>　PayPayのCSVプレビューから共有用ショートカットを実行し、この画面の「CSVを貼り付け」に貼り付けます。</p>
+          <details>
+            <summary className="cursor-pointer font-medium">iPhoneショートカットの初回設定</summary>
+            <ol className="mt-2 list-decimal space-y-1 pl-5">
+              <li>「ショートカット」アプリで「マネメモにCSVをコピー」を作成し、詳細の「共有シートに表示」をオンにして「ファイル」を受け取れるようにします。</li>
+              <li>ショートカットの入力を「Base64エンコード」に渡します。</li>
+              <li>「テキスト」アクションに「マネメモCSV:」と入力し、その直後にBase64エンコードの出力を変数として挿入します。</li>
+              <li>そのテキストを「クリップボードにコピー」に渡します。続けて「URLを開く」でこのインポート画面を開くように設定できます。</li>
+            </ol>
+          </details>
+          <p>カード会社のアプリやサイトにCSVの共有機能があれば、同じ方法で取り込めます。</p>
+        </div>
+      </details>
+      <ImportTabs key={shared ?? "manual"} categories={categories} returnTo={returnTo} shared={shared} />
     </div>
   );
 }
