@@ -5,6 +5,7 @@ import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/utils/supabase/client";
 import { isSharedCsvToken } from "@/lib/import-csv-source";
+import { isUuid } from "@/lib/mcp/config";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -27,8 +28,14 @@ export default function LoginPage() {
       return;
     }
 
-    const shared = new URLSearchParams(window.location.search).get("shared");
-    router.replace(isSharedCsvToken(shared) ? `/transactions/import?shared=${shared}` : "/");
+    const params = new URLSearchParams(window.location.search);
+    const shared = params.get("shared");
+    const authorizationId = params.get("mcp");
+    if (isUuid(authorizationId)) {
+      router.replace(`/oauth/consent?authorization_id=${authorizationId}`);
+    } else {
+      router.replace(isSharedCsvToken(shared) ? `/transactions/import?shared=${shared}` : "/");
+    }
     router.refresh();
   }
 
