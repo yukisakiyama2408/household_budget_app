@@ -1,7 +1,6 @@
 import { cache } from "react";
-import type { SupabaseClient } from "@supabase/supabase-js";
 import { createClient } from "@/utils/supabase/server";
-import type { AnalysisResultWithAdvices, Budget, Category, CreditSettlement, Database, FeatureRequest, FixedExpense, FixedExpenseLog, Goal, Transaction } from "@/types/database";
+import type { AnalysisResultWithAdvices, Budget, Category, CreditSettlement, FeatureRequest, FixedExpense, FixedExpenseLog, Goal, Transaction } from "@/types/database";
 import { getJapanToday, getWeekBudgetPeriods } from "@/lib/dateUtils";
 
 export type PaceData = {
@@ -34,8 +33,8 @@ export async function getAnalysisResults(): Promise<AnalysisResultWithAdvices[]>
   }));
 }
 
-export async function getAnalysisResultForPeriod(view: "monthly" | "weekly" | "yearly", dateFrom: string, dateTo: string, client?: SupabaseClient<Database>): Promise<AnalysisResultWithAdvices | null> {
-  const supabase = client ?? await createClient();
+export async function getAnalysisResultForPeriod(view: "monthly" | "weekly", dateFrom: string, dateTo: string): Promise<AnalysisResultWithAdvices | null> {
+  const supabase = await createClient();
   const { data, error } = await supabase.from("analysis_results")
     .select("*, analysis_advices(*)")
     .eq("analysis_view", view).eq("date_from", dateFrom).eq("date_to", dateTo)
@@ -432,8 +431,8 @@ export type GoalWithProgress = Goal & {
   monthsRemaining: number | null;
 };
 
-export async function getGoalsWithProgress(client?: SupabaseClient<Database>): Promise<GoalWithProgress[]> {
-  const supabase = client ?? await createClient();
+export async function getGoalsWithProgress(): Promise<GoalWithProgress[]> {
+  const supabase = await createClient();
   const { data, error } = await supabase
     .from("goals")
     .select("*, categories(name, color)")
@@ -518,16 +517,15 @@ export async function getCreditSettlements(year: number): Promise<CreditSettleme
   return (data ?? []) as CreditSettlement[];
 }
 
-async function readCategories(supabase: SupabaseClient<Database>): Promise<Category[]> {
+export const getCategories = cache(async function getCategories(): Promise<Category[]> {
+  const supabase = await createClient();
   const { data, error } = await supabase
     .from("categories")
     .select("*")
     .order("display_order", { ascending: true });
   if (error) throw new Error(error.message);
   return (data ?? []) as Category[];
-}
-
-export const getCategories = cache(async () => readCategories(await createClient()));
+});
 
 export async function getTransactions({
   month,
@@ -537,7 +535,6 @@ export async function getTransactions({
   q,
   needs,
   limit,
-  offset = 0,
   dateFrom,
   dateTo,
 }: {
@@ -548,11 +545,10 @@ export async function getTransactions({
   q?: string;
   needs?: string;
   limit?: number;
-  offset?: number;
   dateFrom?: string;
   dateTo?: string;
-} = {}, client?: SupabaseClient<Database>) {
-  const supabase = client ?? await createClient();
+} = {}) {
+  const supabase = await createClient();
   let query = supabase
     .from("transactions")
     .select("*, categories(name, color)")
@@ -591,7 +587,7 @@ export async function getTransactions({
     query = query.is("store", null).eq("type", "expense");
   }
   if (limit) {
-    query = query.range(offset, offset + limit - 1);
+    query = query.limit(limit);
     const { data, error } = await query;
     if (error) throw new Error(error.message);
     return (data ?? []) as TransactionWithCategory[];
@@ -844,23 +840,20 @@ export async function getFixedExpenseById(id: number): Promise<FixedExpense> {
   return data as FixedExpense;
 }
 
-async function readMonthlyBudgetRecords(supabase: SupabaseClient<Database>, year: number, month: number): Promise<Budget[]> {
+const getMonthlyBudgetRecords = cache(async (year: number, month: number): Promise<Budget[]> => {
+  const supabase = await createClient();
   const { data, error } = await supabase.from("budgets").select("*").eq("year", year).eq("month", month);
   if (error) throw new Error(error.message);
   return (data ?? []) as Budget[];
-}
+});
 
-const getMonthlyBudgetRecords = cache(async (year: number, month: number) =>
-  readMonthlyBudgetRecords(await createClient(), year, month)
-);
-
-export async function getBudgetData(year: number, month: number, client?: SupabaseClient<Database>): Promise<BudgetItem[]> {
-  const supabase = client ?? await createClient();
+export async function getBudgetData(year: number, month: number): Promise<BudgetItem[]> {
+  const supabase = await createClient();
   const { start, end } = getMonthRange(year, month);
 
   const [categories, budgets, { data: txData, error: txError }] = await Promise.all([
-    client ? readCategories(client) : getCategories(),
-    client ? readMonthlyBudgetRecords(client, year, month) : getMonthlyBudgetRecords(year, month),
+    getCategories(),
+    getMonthlyBudgetRecords(year, month),
     supabase.from("transactions").select("type, amount, category_id, categories(offset_category_id)").gte("date", start).lt("date", end),
   ]);
   if (txError) throw new Error(txError.message);
@@ -913,20 +906,17 @@ export async function getWeeklyBudgetData(
   _year: number,
   _month: number,
   weekStart: string,
-  weekEnd: string,
-  client?: SupabaseClient<Database>
+  weekEnd: string
 ): Promise<WeeklyBudgetItem[]> {
-  const supabase = client ?? await createClient();
+  const supabase = await createClient();
   const periods = getWeekBudgetPeriods(weekStart, weekEnd);
 
   const [categories, periodBudgetResult, monthlyBudgetRecords, periodTransactionResults] = await Promise.all([
-    client ? readCategories(client) : getCategories(),
+    getCategories(),
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (supabase.from("weekly_budget_periods") as any)
       .select("period_start, period_end, category_id, amount").gte("period_start", weekStart).lte("period_end", weekEnd),
-    Promise.all(periods.map(({ year, month }) =>
-      client ? readMonthlyBudgetRecords(client, year, month) : getMonthlyBudgetRecords(year, month)
-    )),
+    Promise.all(periods.map((period) => getMonthlyBudgetRecords(period.year, period.month))),
     Promise.all(periods.map((period) => supabase.from("transactions").select("category_id, amount")
       .eq("type", "expense").gte("date", period.start).lte("date", period.end))),
   ]);
@@ -989,8 +979,8 @@ export async function getWeeklyBudgetData(
     });
 }
 
-export async function getMonthlyTotalBudget(year: number, month: number, client?: SupabaseClient<Database>): Promise<number> {
-  const supabase = client ?? await createClient();
+export async function getMonthlyTotalBudget(year: number, month: number): Promise<number> {
+  const supabase = await createClient();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data, error } = await (supabase.from("monthly_total_budgets") as any)
     .select("amount")
@@ -1001,8 +991,8 @@ export async function getMonthlyTotalBudget(year: number, month: number, client?
   return (data as { amount: number } | null)?.amount ?? 0;
 }
 
-export async function getWeeklyTotalBudget(weekStart: string, client?: SupabaseClient<Database>): Promise<number> {
-  const supabase = client ?? await createClient();
+export async function getWeeklyTotalBudget(weekStart: string): Promise<number> {
+  const supabase = await createClient();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data, error } = await (supabase.from("weekly_total_budgets") as any)
     .select("amount")
