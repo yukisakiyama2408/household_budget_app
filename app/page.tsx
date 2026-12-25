@@ -1,3 +1,6 @@
+import Link from "next/link";
+import { ArrowRight, CalendarDays } from "lucide-react";
+import { analysisHref, resolveAnalysisSelection } from "@/lib/analysis-navigation";
 import { budgetSectionHref } from "@/lib/budget-navigation";
 import {
   getCurrentBalance,
@@ -43,6 +46,7 @@ export default async function HomePage() {
   const today = getJapanToday();
   const { year, month } = today;
   const dateLabel = `${month}/${today.day} (${DOW_LABEL[today.dayOfWeek]})`;
+  const dailyHref = analysisHref("stats", resolveAnalysisSelection({ view: "daily" }, "stats", today.date));
   const monthlyHref = budgetSectionHref("budget", { view: "monthly", period: today.date.slice(0, 7) });
   const currentWeek = getCurrentWeekBounds(today.date);
 
@@ -117,10 +121,15 @@ export default async function HomePage() {
 
   return (
     <div className="w-full max-w-6xl mx-auto px-4 py-6 space-y-4 sm:px-6 sm:py-8 lg:space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-x-3">
         <p className="text-sm text-muted-foreground">
           {year}年{month}月
         </p>
+        <Link href={dailyHref} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-indigo-100 bg-white px-3 text-sm font-semibold text-indigo-700 hover:bg-indigo-50 focus-visible:outline-2 focus-visible:outline-indigo-600">
+          <CalendarDays aria-hidden="true" className="size-4" />
+          日次の収支
+          <ArrowRight aria-hidden="true" className="size-3.5" />
+        </Link>
       </div>
 
       <BudgetAlertBanner
