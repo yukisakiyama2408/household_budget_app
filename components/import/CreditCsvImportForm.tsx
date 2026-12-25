@@ -173,7 +173,7 @@ export default function CreditCsvImportForm({ categories, returnTo = "/transacti
 
   return (
     <div className="space-y-6">
-      <CsvSource label="クレジットカード" sharedCsv={sharedCsv} onRead={handleCsv} disabled={isPending} />
+      <CsvSource allowPaste label="クレジットカード" sharedCsv={sharedCsv} onRead={handleCsv} disabled={isPending} />
 
       {error && (
         <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded p-3 whitespace-pre-wrap">

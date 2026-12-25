@@ -4,11 +4,13 @@ import { useId, useState } from "react";
 import { decodeCsv, decodePastedCsv } from "@/lib/import-csv-source";
 
 export default function CsvSource({
+  allowPaste = false,
   label,
   sharedCsv,
   onRead,
   disabled,
 }: {
+  allowPaste?: boolean;
   label: string;
   sharedCsv?: string;
   onRead: (csv: string) => Promise<void>;
@@ -67,24 +69,26 @@ export default function CsvSource({
           }}
         />
       </div>
-      <div className="space-y-2 border-t border-gray-100 pt-3">
-        <label htmlFor={`${id}-text`} className="block text-sm font-medium text-gray-700">CSVを貼り付け</label>
-        <textarea
-          id={`${id}-text`}
-          rows={3}
-          value={text}
-          disabled={locked}
-          onChange={(event) => setText(event.target.value)}
-          placeholder="列名を含むCSV、またはiPhoneショートカットでコピーした内容"
-          className="block w-full rounded-md border border-gray-300 p-2 font-mono text-base text-gray-900"
-        />
-        <button type="button" className={buttonClass} disabled={locked || !text.trim()} onClick={() => {
-          setShowShared(false);
-          void read(() => decodePastedCsv(text));
-        }}>
-          貼り付けたCSVを読み込む
-        </button>
-      </div>
+      {allowPaste && (
+        <div className="space-y-2 border-t border-gray-100 pt-3">
+          <label htmlFor={`${id}-text`} className="block text-sm font-medium text-gray-700">CSVを貼り付け</label>
+          <textarea
+            id={`${id}-text`}
+            rows={3}
+            value={text}
+            disabled={locked}
+            onChange={(event) => setText(event.target.value)}
+            placeholder="列名を含むCSV、またはiPhoneショートカットでコピーした内容"
+            className="block w-full rounded-md border border-gray-300 p-2 font-mono text-base text-gray-900"
+          />
+          <button type="button" className={buttonClass} disabled={locked || !text.trim()} onClick={() => {
+            setShowShared(false);
+            void read(() => decodePastedCsv(text));
+          }}>
+            貼り付けたCSVを読み込む
+          </button>
+        </div>
+      )}
       {reading && <p role="status" className="text-sm text-gray-500">CSVを読み込み中…</p>}
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
     </div>
